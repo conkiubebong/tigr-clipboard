@@ -1,0 +1,89 @@
+"""Tests for tigr-clipboard (Windows). Run through tests/run_tests.ps1.
+
+The tests interact with the real Windows clipboard, so they must run in a session
+that has a clipboard (interactive logon or a session with OpenClipboard access).
+"""
+
+import sys
+import clipboard_win
+from clipboard_win import clipboard_get_text, clipboard_set_text, clipboard_has_text
+from clipboard_win import clipboard_clear, clipboard_get_image, clipboard_set_image, clipboard_has_image
+
+failures: int = 0
+checks: int = 0
+
+
+def check(ok: bool, what: str) -> None:
+    global failures
+    global checks
+    checks += 1
+    if not ok:
+        failures += 1
+        print("FAIL " + what)
+
+
+def check_eq(got: str, want: str, what: str) -> None:
+    if got == want:
+        check(True, what)
+    else:
+        check(False, what + ": got=" + got + " want=" + want)
+
+
+def main() -> None:
+    # --- text round-trip ---
+    clipboard_set_text("hello tigr-clipboard")
+    check(clipboard_has_text(), "has_text after set")
+    check_eq(clipboard_get_text(), "hello tigr-clipboard", "get_text round-trip")
+
+    # UTF-8 / emoji round-trip
+    clipboard_set_text("café \U0001f4cb")
+    check_eq(clipboard_get_text(), "café \U0001f4cb", "get_text emoji round-trip")
+
+    # --- clear ---
+    clipboard_set_text("temporary")
+    clipboard_clear()
+    check(not clipboard_has_text(), "has_text after clear")
+    check_eq(clipboard_get_text(), "", "get_text after clear")
+
+    # --- empty clipboard ---
+    clipboard_clear()
+    check(not clipboard_has_image(), "has_image on empty clipboard")
+    img_empty = clipboard_get_image()
+    check(img_empty.empty(), "get_image on empty clipboard returns empty")
+
+    # --- image round-trip (2x2 RGBA) ---
+    # R, G, B, A bytes for a 2x2 image:
+    #   pixel (0,0) = red  #FF0000FF
+    #   pixel (1,0) = green #00FF00FF
+    #   pixel (0,1) = blue #0000FFFF
+    #   pixel (1,1) = white #FFFFFFFF
+    px: list[u8] = [
+        u8(255), u8(0),   u8(0),   u8(255),   # red
+        u8(0),   u8(255), u8(0),   u8(255),   # green
+        u8(0),   u8(0),   u8(255), u8(255),   # blue
+        u8(255), u8(255), u8(255), u8(255),   # white
+    ]
+    clipboard_set_image(i64(2), i64(2), px)
+    check(clipboard_has_image(), "has_image after set_image")
+    img = clipboard_get_image()
+    check(not img.empty(), "get_image not empty after set_image")
+    check(img.width == i64(2) and img.height == i64(2), "image dimensions 2x2")
+    # Check red pixel (index 0)
+    check(img.bytes[0] == u8(255) and img.bytes[1] == u8(0) and img.bytes[2] == u8(0) and img.bytes[3] == u8(255), "image pixel 0 = red")
+    # Check green pixel (index 1)
+    check(img.bytes[4] == u8(0) and img.bytes[5] == u8(255) and img.bytes[6] == u8(0) and img.bytes[7] == u8(255), "image pixel 1 = green")
+
+    # --- overwrite text after image ---
+    clipboard_set_text("after image")
+    check(clipboard_has_text(), "has_text after overwrite")
+    check_eq(clipboard_get_text(), "after image", "get_text after overwrite")
+
+    # --- summary ---
+    if failures == 0:
+        print("OK " + str(checks) + " checks")
+    else:
+        print("FAILED " + str(failures) + "/" + str(checks) + " checks")
+        sys.exit(1)
+
+
+main()

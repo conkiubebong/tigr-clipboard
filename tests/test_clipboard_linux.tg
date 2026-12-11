@@ -1,0 +1,75 @@
+"""Tests for tigr-clipboard Linux backend. Run through tests/run_tests.ps1 (cross-built, run in WSL).
+
+Requires xclip, wl-paste/wl-copy, or xsel installed in the WSL distribution.
+When no clipboard tool is found the text tests are skipped (xclip checks return False).
+"""
+
+import sys
+import clipboard_linux
+from clipboard_linux import clipboard_get_text, clipboard_set_text, clipboard_has_text
+from clipboard_linux import clipboard_clear, clipboard_get_image, clipboard_set_image, clipboard_has_image
+
+failures: int = 0
+checks: int = 0
+
+
+def check(ok: bool, what: str) -> None:
+    global failures
+    global checks
+    checks += 1
+    if not ok:
+        failures += 1
+        print("FAIL " + what)
+
+
+def check_eq(got: str, want: str, what: str) -> None:
+    if got == want:
+        check(True, what)
+    else:
+        check(False, what + ": got=" + got + " want=" + want)
+
+
+def main() -> None:
+    # --- text round-trip ---
+    clipboard_set_text("hello tigr-clipboard linux")
+    if clipboard_has_text():
+        check_eq(clipboard_get_text(), "hello tigr-clipboard linux", "get_text round-trip")
+
+        # UTF-8 round-trip
+        clipboard_set_text("café")
+        check_eq(clipboard_get_text(), "café", "get_text utf8 round-trip")
+
+        # --- clear ---
+        clipboard_set_text("temporary")
+        clipboard_clear()
+        got_after_clear: str = clipboard_get_text()
+        check(got_after_clear == "" or not clipboard_has_text(), "clipboard cleared")
+    else:
+        print("NOTE: no clipboard tool found (xclip/wl-paste/xsel); skipping text tests")
+
+    # --- image round-trip ---
+    px: list[u8] = [
+        u8(255), u8(0),   u8(0),   u8(255),
+        u8(0),   u8(255), u8(0),   u8(255),
+        u8(0),   u8(0),   u8(255), u8(255),
+        u8(255), u8(255), u8(255), u8(255),
+    ]
+    clipboard_set_image(i64(2), i64(2), px)
+    if clipboard_has_image():
+        img = clipboard_get_image()
+        check(not img.empty(), "get_image not empty")
+        check(img.width == i64(2) and img.height == i64(2), "image dimensions 2x2")
+        check(img.bytes[0] == u8(255) and img.bytes[1] == u8(0) and img.bytes[2] == u8(0), "pixel 0 = red")
+        check(img.bytes[4] == u8(0) and img.bytes[5] == u8(255) and img.bytes[6] == u8(0), "pixel 1 = green")
+    else:
+        print("NOTE: no clipboard tool found; skipping image tests")
+
+    # --- summary ---
+    if failures == 0:
+        print("OK " + str(checks) + " checks")
+    else:
+        print("FAILED " + str(failures) + "/" + str(checks) + " checks")
+        sys.exit(1)
+
+
+main()

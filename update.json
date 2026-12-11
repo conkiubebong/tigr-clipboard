@@ -4,7 +4,9 @@
   "latest": "",
   "versions": {},
   "imports": [
-    "clipboard"
+    "clipboard_win",
+    "clipboard_linux",
+    "tigr_clipboard"
   ],
   "verified_targets": []
 }

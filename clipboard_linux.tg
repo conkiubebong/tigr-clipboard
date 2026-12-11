@@ -1,0 +1,453 @@
+"""tigr-clipboard for Linux: clipboard text and RGBA image read/write.
+
+Import this file in a program built with `daomai build --target linux-x64`
+(import `clipboard_win` for Windows; the two have the same functions). No extra
+modules required.
+
+Text is read and written via xclip, wl-paste/wl-copy, or xsel (tried in that
+order). Images are exchanged as PNG via the same tools with `image/png` MIME type.
+When no helper is installed the read functions return "" / empty ClipboardImage and
+the write functions are no-ops.
+
+Public API:
+  clipboard_get_text()  -> str                             "" when empty / unavailable
+  clipboard_set_text(text: str)
+  clipboard_has_text()  -> bool
+  clipboard_get_image() -> ClipboardImage                  .width/.height/.bytes (RGBA)
+  clipboard_set_image(width: i64, height: i64, bytes: list[u8])
+  clipboard_has_image() -> bool
+  clipboard_clear()
+
+Origin: reimplementation of `arboard` (MIT/Apache-2.0, https://github.com/1Password/arboard)
+using spawned xclip/wl-paste helpers.
+
+Written in the subset the Linux back end of DaoMai 0.2.4 compiles: no tuples, no
+float, no module global write, no virtual calls. Extern args are int addresses (libc
+calloc), not list[u8] or str, because mem.alloc crashes on the Linux back end.
+"""
+
+import mem
+from tigr_clipboard import ClipboardImage
+
+# ----------------------------------------------------------------- libc ---
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(n: int, size: int) -> int:
+    pass
+
+@extern("C", dll="libc.so.6", name="free")
+def _cfree(ptr: int) -> None:
+    pass
+
+@extern("C", dll="libc.so.6")
+def popen(command: int, mode: int) -> int:
+    pass
+
+@extern("C", dll="libc.so.6")
+def pclose(stream: int) -> i32:
+    pass
+
+@extern("C", dll="libc.so.6")
+def fread(buf: int, size: u64, count: u64, stream: int) -> u64:
+    pass
+
+@extern("C", dll="libc.so.6")
+def fwrite(buf: int, size: u64, count: u64, stream: int) -> u64:
+    pass
+
+@extern("C", dll="libc.so.6")
+def system(command: int) -> i32:
+    pass
+
+# ----------------------------------------------------------------- helpers --
+
+def _c_str(text: str) -> int:
+    """Allocate a null-terminated C string via calloc; caller must _cfree."""
+    encoded: list[u8] = text.encode_utf8z()
+    n: int = len(encoded)
+    block: int = _calloc(n + 1, 1)
+    for i in range(n):
+        mem.write_u8(block + i, int(encoded[i]))
+    return block
+
+
+def _read_stream(stream: int) -> list[int]:
+    """Read all bytes from a popen stream."""
+    out: list[int] = []
+    buf: int = _calloc(4096, 1)
+    more: bool = True
+    while more:
+        got: int = int(fread(buf, u64(1), u64(4096), stream))
+        if got > 0:
+            for i in range(got):
+                out.append(mem.read_u8(buf + i))
+        if got < 4096:
+            more = False
+    _cfree(buf)
+    return out
+
+
+def _run_read(cmd: str) -> list[int]:
+    c: int = _c_str(cmd)
+    r: int = _c_str("r")
+    stream: int = popen(c, r)
+    _cfree(c)
+    _cfree(r)
+    if stream == 0:
+        return []
+    data: list[int] = _read_stream(stream)
+    pclose(stream)
+    return data
+
+
+def _run_write(cmd: str, data: list[int]) -> None:
+    c: int = _c_str(cmd)
+    w: int = _c_str("w")
+    stream: int = popen(c, w)
+    _cfree(c)
+    _cfree(w)
+    if stream == 0:
+        return
+    n: int = len(data)
+    if n > 0:
+        buf: int = _calloc(n, 1)
+        for i in range(n):
+            mem.write_u8(buf + i, data[i])
+        fwrite(buf, u64(1), u64(n), stream)
+        _cfree(buf)
+    pclose(stream)
+
+
+def _probe(cmd: str) -> bool:
+    """True when `which <cmd>` exits 0."""
+    full: str = "which " + cmd + " >/dev/null 2>&1"
+    c: int = _c_str(full)
+    code: int = int(system(c))
+    _cfree(c)
+    return code == 0
+
+
+def _bytes_to_str(data: list[int]) -> str:
+    chars: list[str] = []
+    i: int = 0
+    while i < len(data):
+        b: int = data[i]
+        cp: int = 0
+        extra: int = 0
+        if b < 128:
+            cp = b
+        elif b < 224:
+            cp = b & 31
+            extra = 1
+        elif b < 240:
+            cp = b & 15
+            extra = 2
+        else:
+            cp = b & 7
+            extra = 3
+        j: int = 0
+        while j < extra:
+            i += 1
+            if i < len(data):
+                cp = (cp << 6) | (data[i] & 63)
+            j += 1
+        chars.append(chr(cp))
+        i += 1
+    return "".join(chars)
+
+
+def _str_to_bytes(text: str) -> list[int]:
+    encoded: list[u8] = text.encode_utf8z()
+    out: list[int] = []
+    for i in range(len(encoded) - 1):
+        out.append(int(encoded[i]))
+    return out
+
+
+# ----------------------------------------------------------------- public --
+
+def clipboard_has_text() -> bool:
+    """True when the clipboard contains text (requires xclip, wl-paste, or xsel)."""
+    if _probe("xclip"):
+        return len(_run_read("xclip -selection clipboard -o 2>/dev/null")) > 0
+    if _probe("wl-paste"):
+        return len(_run_read("wl-paste --no-newline 2>/dev/null")) > 0
+    if _probe("xsel"):
+        return len(_run_read("xsel --clipboard --output 2>/dev/null")) > 0
+    return False
+
+
+def clipboard_has_image() -> bool:
+    """True when the clipboard contains a PNG image."""
+    png: list[int] = []
+    if _probe("xclip"):
+        png = _run_read("xclip -selection clipboard -t image/png -o 2>/dev/null")
+    elif _probe("wl-paste"):
+        png = _run_read("wl-paste -t image/png 2>/dev/null")
+    return len(png) > 8 and png[0] == 137 and png[1] == 80 and png[2] == 78 and png[3] == 71
+
+
+def clipboard_get_text() -> str:
+    """Return clipboard text as str, or "" when unavailable."""
+    if _probe("xclip"):
+        return _bytes_to_str(_run_read("xclip -selection clipboard -o 2>/dev/null"))
+    if _probe("wl-paste"):
+        return _bytes_to_str(_run_read("wl-paste --no-newline 2>/dev/null"))
+    if _probe("xsel"):
+        return _bytes_to_str(_run_read("xsel --clipboard --output 2>/dev/null"))
+    return ""
+
+
+def clipboard_set_text(text: str) -> None:
+    """Place text on the clipboard."""
+    data: list[int] = _str_to_bytes(text)
+    if _probe("xclip"):
+        _run_write("xclip -selection clipboard 2>/dev/null", data)
+        return
+    if _probe("wl-copy"):
+        _run_write("wl-copy 2>/dev/null", data)
+        return
+    if _probe("xsel"):
+        _run_write("xsel --clipboard --input 2>/dev/null", data)
+
+
+def clipboard_clear() -> None:
+    """Clear clipboard content."""
+    if _probe("xclip"):
+        _run_write("xclip -selection clipboard 2>/dev/null", [])
+        return
+    if _probe("wl-copy"):
+        c: int = _c_str("wl-copy --clear 2>/dev/null")
+        r: int = _c_str("r")
+        stream: int = popen(c, r)
+        _cfree(c)
+        _cfree(r)
+        if stream != 0:
+            pclose(stream)
+        return
+    if _probe("xsel"):
+        _run_write("xsel --clipboard --clear 2>/dev/null", [])
+
+
+# ---- PNG minimal encode/decode ----
+# A dependency-free minimal PNG codec so the module stays self-contained.
+# Encode: 32-bit RGBA, stored (non-compressed) deflate blocks.
+# Decode: 8-bit RGB or RGBA, stored deflate only (the common xclip output).
+
+def _u32be(n: int) -> list[int]:
+    return [(n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]
+
+
+def _adler32(data: list[int]) -> int:
+    a: int = 1
+    b: int = 0
+    for byte in data:
+        a = (a + byte) % 65521
+        b = (b + a) % 65521
+    return (b << 16) | a
+
+
+def _crc32(data: list[int]) -> int:
+    crc: int = 4294967295
+    i: int = 0
+    while i < len(data):
+        byte: int = data[i] & 255
+        j: int = 0
+        while j < 8:
+            if (crc ^ byte) & 1:
+                crc = (crc >> 1) ^ 3988292384
+            else:
+                crc = crc >> 1
+            byte >>= 1
+            j += 1
+        i += 1
+    return crc ^ 4294967295
+
+
+def _png_chunk(tag: str, payload: list[int]) -> list[int]:
+    out: list[int] = _u32be(len(payload))
+    tag_bytes: list[int] = []
+    for ch in tag:
+        tag_bytes.append(ord(ch))
+    out = out + tag_bytes + payload
+    out = out + _u32be(_crc32(tag_bytes + payload))
+    return out
+
+
+def _zlib_stored(data: list[int]) -> list[int]:
+    """Zlib stream using stored (non-compressed) deflate blocks."""
+    out: list[int] = [120, 1]  # zlib header: deflate, window 32KB, check bits
+    n: int = len(data)
+    offset: int = 0
+    while True:
+        take: int = n - offset
+        if take > 65535:
+            take = 65535
+        last_block: int = 0
+        if offset + take >= n:
+            last_block = 1
+        out.append(last_block)
+        out.append(take & 255)
+        out.append((take >> 8) & 255)
+        nlen: int = take ^ 65535
+        out.append(nlen & 255)
+        out.append((nlen >> 8) & 255)
+        for i in range(take):
+            out.append(data[offset + i])
+        offset += take
+        if n == 0 or last_block:
+            break
+    adler: int = _adler32(data)
+    out = out + _u32be(adler)
+    return out
+
+
+def _encode_png(width: int, height: int, rgba: list[u8]) -> list[int]:
+    """Encode RGBA pixels as minimal PNG bytes."""
+    sig: list[int] = [137, 80, 78, 71, 13, 10, 26, 10]
+    ihdr_data: list[int] = _u32be(width) + _u32be(height) + [8, 6, 0, 0, 0]
+    ihdr: list[int] = _png_chunk("IHDR", ihdr_data)
+    raw: list[int] = []
+    row: int = 0
+    while row < height:
+        raw.append(0)
+        col: int = 0
+        while col < width:
+            base: int = (row * width + col) * 4
+            raw.append(int(rgba[base]))
+            raw.append(int(rgba[base + 1]))
+            raw.append(int(rgba[base + 2]))
+            raw.append(int(rgba[base + 3]))
+            col += 1
+        row += 1
+    idat: list[int] = _png_chunk("IDAT", _zlib_stored(raw))
+    iend: list[int] = _png_chunk("IEND", [])
+    return sig + ihdr + idat + iend
+
+
+def _read_u32be(data: list[int], offset: int) -> int:
+    return (data[offset] << 24) | (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3]
+
+
+def _decode_png(data: list[int]) -> list[int]:
+    """Decode PNG into [width, height, r,g,b,a,...] or [] on failure.
+
+    Supports 8-bit RGB or RGBA, non-interlaced, stored-deflate IDAT only.
+    """
+    if len(data) < 33:
+        return []
+    sig: list[int] = [137, 80, 78, 71, 13, 10, 26, 10]
+    for i in range(8):
+        if data[i] != sig[i]:
+            return []
+    ihdr_len: int = _read_u32be(data, 8)
+    if ihdr_len < 13:
+        return []
+    width: int = _read_u32be(data, 16)
+    height: int = _read_u32be(data, 20)
+    bit_depth: int = data[24]
+    color_type: int = data[25]
+    interlace: int = data[28]
+    if bit_depth != 8 or interlace != 0:
+        return []
+    if color_type != 2 and color_type != 6:
+        return []
+    channels: int = 3
+    if color_type == 6:
+        channels = 4
+
+    compressed: list[int] = []
+    pos: int = 8
+    while pos + 12 <= len(data):
+        chunk_len: int = _read_u32be(data, pos)
+        ts: int = pos + 4
+        is_idat: bool = (data[ts] == 73 and data[ts + 1] == 68
+                         and data[ts + 2] == 65 and data[ts + 3] == 84)
+        if is_idat:
+            payload_start: int = ts + 4
+            for k in range(chunk_len):
+                compressed.append(data[payload_start + k])
+        pos = pos + 12 + chunk_len
+
+    if len(compressed) < 6:
+        return []
+
+    deflate: list[int] = compressed[2:len(compressed) - 4]
+    raw: list[int] = []
+    dpos: int = 0
+    while dpos < len(deflate):
+        bfinal_btype: int = deflate[dpos]
+        btype: int = (bfinal_btype >> 1) & 3
+        dpos += 1
+        if btype == 0:
+            if dpos + 4 > len(deflate):
+                break
+            block_len: int = deflate[dpos] | (deflate[dpos + 1] << 8)
+            dpos += 4
+            for k in range(block_len):
+                raw.append(deflate[dpos + k])
+            dpos += block_len
+        else:
+            return []
+        if bfinal_btype & 1:
+            break
+
+    out: list[int] = [width, height]
+    stride: int = 1 + width * channels
+    row: int = 0
+    while row < height:
+        row_start: int = row * stride
+        if row_start + stride > len(raw):
+            break
+        col: int = 0
+        while col < width:
+            base: int = row_start + 1 + col * channels
+            r: int = raw[base]
+            g: int = raw[base + 1]
+            b: int = raw[base + 2]
+            a: int = 255
+            if channels == 4:
+                a = raw[base + 3]
+            out.append(r)
+            out.append(g)
+            out.append(b)
+            out.append(a)
+            col += 1
+        row += 1
+    return out
+
+
+def clipboard_get_image() -> ClipboardImage:
+    """Return clipboard image as RGBA ClipboardImage, or empty when unavailable."""
+    png: list[int] = []
+    if _probe("xclip"):
+        png = _run_read("xclip -selection clipboard -t image/png -o 2>/dev/null")
+    elif _probe("wl-paste"):
+        png = _run_read("wl-paste -t image/png 2>/dev/null")
+    if len(png) < 8:
+        return ClipboardImage(i64(0), i64(0), [])
+    raw: list[int] = _decode_png(png)
+    if len(raw) < 2:
+        return ClipboardImage(i64(0), i64(0), [])
+    w: int = raw[0]
+    h: int = raw[1]
+    pixels: list[u8] = []
+    i: int = 2
+    while i < len(raw):
+        pixels.append(u8(raw[i]))
+        i += 1
+    return ClipboardImage(i64(w), i64(h), pixels)
+
+
+def clipboard_set_image(width: i64, height: i64, bytes: list[u8]) -> None:
+    """Place an RGBA image on the clipboard as PNG."""
+    w: int = int(width)
+    h: int = int(height)
+    if w <= 0 or h <= 0 or len(bytes) < w * h * 4:
+        return
+    png: list[int] = _encode_png(w, h, bytes)
+    if _probe("xclip"):
+        _run_write("xclip -selection clipboard -t image/png 2>/dev/null", png)
+        return
+    if _probe("wl-copy"):
+        _run_write("wl-copy --type image/png 2>/dev/null", png)

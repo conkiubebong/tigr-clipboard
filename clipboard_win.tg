@@ -1,0 +1,316 @@
+"""tigr-clipboard for Windows: clipboard text and RGBA image read/write.
+
+Import this file in a program built for Windows (import `clipboard_linux` for Linux;
+the two have the same functions). No extra modules required; uses user32.dll and kernel32.dll
+directly. Native builds only: `daomai build`; `daomai run` cannot call user32.
+
+Clipboard formats:
+  CF_UNICODETEXT = 13   UTF-16 null-terminated text
+  CF_DIB         =  8   device-independent bitmap (BITMAPINFOHEADER + packed BGR(A) pixels)
+
+Public API:
+  clipboard_get_text()  -> str                             "" when empty / unavailable
+  clipboard_set_text(text: str)
+  clipboard_has_text()  -> bool
+  clipboard_get_image() -> ClipboardImage                  .width/.height/.bytes (RGBA)
+  clipboard_set_image(width: i64, height: i64, bytes: list[u8])
+  clipboard_has_image() -> bool
+  clipboard_clear()
+
+Origin: reimplementation of `arboard` (MIT/Apache-2.0, https://github.com/1Password/arboard)
+using the same Win32 clipboard API.
+"""
+
+import mem
+from tigr_clipboard import ClipboardImage
+
+# ------------------------------------------------------------------ user32 ---
+
+@extern("C", dll="user32.dll")
+def OpenClipboard(hwnd: int) -> u32:
+    pass
+
+@extern("C", dll="user32.dll")
+def CloseClipboard() -> u32:
+    pass
+
+@extern("C", dll="user32.dll")
+def EmptyClipboard() -> u32:
+    pass
+
+@extern("C", dll="user32.dll")
+def GetClipboardData(format: u32) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def SetClipboardData(format: u32, hMem: int) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def IsClipboardFormatAvailable(format: u32) -> u32:
+    pass
+
+# ---------------------------------------------------------------- kernel32 ---
+
+@extern("C", dll="kernel32.dll")
+def GlobalAlloc(flags: u32, size: u64) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GlobalLock(hMem: int) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GlobalUnlock(hMem: int) -> u32:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GlobalFree(hMem: int) -> int:
+    pass
+
+# ------------------------------------------------------------ constants ---
+
+CF_UNICODETEXT: int = 13
+CF_DIB: int = 8
+GMEM_MOVEABLE: int = 2
+
+# ------------------------------------------------------------ helpers ---
+
+def _alloc_moveable(size: int) -> int:
+    return GlobalAlloc(u32(GMEM_MOVEABLE), u64(size))
+
+
+def _str_from_utf16_block(ptr: int) -> str:
+    units: list[str] = []
+    k: int = 0
+    while True:
+        unit: int = mem.read_u16(ptr + k * 2)
+        if unit == 0:
+            break
+        if unit >= 55296 and unit < 56320:
+            low: int = mem.read_u16(ptr + (k + 1) * 2)
+            if low >= 56320 and low < 57344:
+                cp: int = 65536 + (unit - 55296) * 1024 + (low - 56320)
+                units.append(chr(cp))
+                k += 2
+                continue
+            units.append(chr(65533))
+        elif unit >= 56320 and unit < 57344:
+            units.append(chr(65533))
+        else:
+            units.append(chr(unit))
+        k += 1
+    return "".join(units)
+
+
+def _utf16z_byte_count(text: str) -> int:
+    n: int = 0
+    for ch in text:
+        cp: int = ord(ch)
+        if cp >= 65536:
+            n += 4
+        else:
+            n += 2
+    return n + 2
+
+
+def _write_utf16z(ptr: int, text: str) -> None:
+    offset: int = 0
+    for ch in text:
+        cp: int = ord(ch)
+        if cp >= 65536:
+            hi: int = 55296 + (cp - 65536) // 1024
+            lo: int = 56320 + (cp - 65536) % 1024
+            mem.write_u16(ptr + offset, hi)
+            mem.write_u16(ptr + offset + 2, lo)
+            offset += 4
+        else:
+            mem.write_u16(ptr + offset, cp)
+            offset += 2
+    mem.write_u16(ptr + offset, 0)
+
+
+# ------------------------------------------------------------ public API ---
+
+def clipboard_has_text() -> bool:
+    """True when CF_UNICODETEXT is available on the clipboard."""
+    return int(IsClipboardFormatAvailable(u32(CF_UNICODETEXT))) != 0
+
+
+def clipboard_has_image() -> bool:
+    """True when CF_DIB is available on the clipboard."""
+    return int(IsClipboardFormatAvailable(u32(CF_DIB))) != 0
+
+
+def clipboard_get_text() -> str:
+    """Return clipboard text as str, or "" when unavailable."""
+    if int(OpenClipboard(0)) == 0:
+        return ""
+    hMem: int = GetClipboardData(u32(CF_UNICODETEXT))
+    if hMem == 0:
+        CloseClipboard()
+        return ""
+    ptr: int = GlobalLock(hMem)
+    if ptr == 0:
+        CloseClipboard()
+        return ""
+    result: str = _str_from_utf16_block(ptr)
+    GlobalUnlock(hMem)
+    CloseClipboard()
+    return result
+
+
+def clipboard_set_text(text: str) -> None:
+    """Place text on the clipboard as CF_UNICODETEXT."""
+    byte_count: int = _utf16z_byte_count(text)
+    hMem: int = _alloc_moveable(byte_count)
+    if hMem == 0:
+        return
+    ptr: int = GlobalLock(hMem)
+    if ptr == 0:
+        GlobalFree(hMem)
+        return
+    _write_utf16z(ptr, text)
+    GlobalUnlock(hMem)
+    if int(OpenClipboard(0)) == 0:
+        GlobalFree(hMem)
+        return
+    EmptyClipboard()
+    result: int = SetClipboardData(u32(CF_UNICODETEXT), hMem)
+    CloseClipboard()
+    if result == 0:
+        GlobalFree(hMem)
+
+
+def clipboard_clear() -> None:
+    """Empty the clipboard."""
+    if int(OpenClipboard(0)) == 0:
+        return
+    EmptyClipboard()
+    CloseClipboard()
+
+
+# ---- Image (CF_DIB = BITMAPINFOHEADER + packed BGR(A) pixels) ----
+# BITMAPINFOHEADER (40 bytes):
+#   0  biSize u32=40  4  biWidth i32  8  biHeight i32  12 biPlanes u16=1
+#  14  biBitCount u16  16 biCompression u32=0  20 biSizeImage u32
+#  24-36: pels/meter and colors (unused, 0)
+# We write 32-bit DIB with negative height (top-down). Rows are padded to 4 bytes.
+
+def clipboard_get_image() -> ClipboardImage:
+    """Return clipboard image as RGBA ClipboardImage, or empty when unavailable."""
+    if int(OpenClipboard(0)) == 0:
+        return ClipboardImage(i64(0), i64(0), [])
+    hMem: int = GetClipboardData(u32(CF_DIB))
+    if hMem == 0:
+        CloseClipboard()
+        return ClipboardImage(i64(0), i64(0), [])
+    ptr: int = GlobalLock(hMem)
+    if ptr == 0:
+        CloseClipboard()
+        return ClipboardImage(i64(0), i64(0), [])
+
+    bi_size: int = mem.read_u32(ptr)
+    width: int = mem.read_i32(ptr + 4)
+    height_raw: int = mem.read_i32(ptr + 8)
+    bit_count: int = mem.read_u16(ptr + 14)
+    compression: int = mem.read_u32(ptr + 16)
+
+    if compression != 0 or (bit_count != 24 and bit_count != 32) or width <= 0:
+        GlobalUnlock(hMem)
+        CloseClipboard()
+        return ClipboardImage(i64(0), i64(0), [])
+
+    bottom_up: bool = height_raw > 0
+    height: int = height_raw
+    if height < 0:
+        height = -height
+
+    bytes_per_pixel: int = bit_count // 8
+    row_stride: int = (width * bytes_per_pixel + 3) & -4
+    pixel_offset: int = int(bi_size)
+
+    pixels: list[u8] = []
+    row: int = 0
+    while row < height:
+        src_row: int = row
+        if bottom_up:
+            src_row = height - 1 - row
+        row_ptr: int = ptr + pixel_offset + src_row * row_stride
+        col: int = 0
+        while col < width:
+            px: int = row_ptr + col * bytes_per_pixel
+            b: int = mem.read_u8(px)
+            g: int = mem.read_u8(px + 1)
+            r: int = mem.read_u8(px + 2)
+            a: int = 255
+            if bytes_per_pixel == 4:
+                a = mem.read_u8(px + 3)
+            pixels.append(u8(r))
+            pixels.append(u8(g))
+            pixels.append(u8(b))
+            pixels.append(u8(a))
+            col += 1
+        row += 1
+
+    GlobalUnlock(hMem)
+    CloseClipboard()
+    return ClipboardImage(i64(width), i64(height), pixels)
+
+
+def clipboard_set_image(width: i64, height: i64, bytes: list[u8]) -> None:
+    """Place an RGBA image on the clipboard as a 32-bit CF_DIB (top-down)."""
+    w: int = int(width)
+    h: int = int(height)
+    if w <= 0 or h <= 0 or len(bytes) < w * h * 4:
+        return
+
+    header_size: int = 40
+    row_stride: int = w * 4
+    pixel_bytes: int = row_stride * h
+    total: int = header_size + pixel_bytes
+
+    hMem: int = _alloc_moveable(total)
+    if hMem == 0:
+        return
+    ptr: int = GlobalLock(hMem)
+    if ptr == 0:
+        GlobalFree(hMem)
+        return
+
+    mem.write_u32(ptr, 40)
+    mem.write_i32(ptr + 4, w)
+    mem.write_i32(ptr + 8, -h)
+    mem.write_u16(ptr + 12, 1)
+    mem.write_u16(ptr + 14, 32)
+    mem.write_u32(ptr + 16, 0)
+    mem.write_u32(ptr + 20, pixel_bytes)
+    mem.write_i32(ptr + 24, 0)
+    mem.write_i32(ptr + 28, 0)
+    mem.write_u32(ptr + 32, 0)
+    mem.write_u32(ptr + 36, 0)
+
+    px_base: int = ptr + header_size
+    row: int = 0
+    while row < h:
+        col: int = 0
+        while col < w:
+            src: int = (row * w + col) * 4
+            dst: int = px_base + row * row_stride + col * 4
+            mem.write_u8(dst, int(bytes[src + 2]))
+            mem.write_u8(dst + 1, int(bytes[src + 1]))
+            mem.write_u8(dst + 2, int(bytes[src]))
+            mem.write_u8(dst + 3, int(bytes[src + 3]))
+            col += 1
+        row += 1
+
+    GlobalUnlock(hMem)
+
+    if int(OpenClipboard(0)) == 0:
+        GlobalFree(hMem)
+        return
+    EmptyClipboard()
+    result: int = SetClipboardData(u32(CF_DIB), hMem)
+    CloseClipboard()
+    if result == 0:
+        GlobalFree(hMem)

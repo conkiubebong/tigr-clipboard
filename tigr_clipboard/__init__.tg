@@ -1,0 +1,42 @@
+"""tigr-clipboard: shared types.
+
+The operating-system-specific implementations are two files with the same functions;
+import the one that matches the build target:
+
+    import clipboard_win    # daomai build          (Windows x64)
+    import clipboard_linux  # daomai build --target linux-x64
+
+Both expose:
+    clipboard_get_text()  -> str
+    clipboard_set_text(text: str)
+    clipboard_has_text()  -> bool
+    clipboard_get_image() -> ClipboardImage
+    clipboard_set_image(width: i64, height: i64, bytes: list[u8])
+    clipboard_has_image() -> bool
+    clipboard_clear()
+
+This package re-exports only ClipboardImage so that both backends share the same type.
+"""
+
+VERSION: str = "0.1.0"
+
+
+class ClipboardImage:
+    """RGBA image returned by clipboard_get_image.
+
+    `width` and `height` are both 0 when no image is available.
+    `bytes` is a flat list[u8] in row-major top-to-bottom RGBA order
+    (4 bytes per pixel: R, G, B, A).
+    """
+    width: i64
+    height: i64
+    bytes: list[u8]
+
+    def __init__(self, width: i64, height: i64, bytes: list[u8]) -> None:
+        self.width = width
+        self.height = height
+        self.bytes = bytes
+
+    def empty(self) -> bool:
+        """True when the image has no pixels."""
+        return self.width <= i64(0) or self.height <= i64(0)
