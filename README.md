@@ -1,76 +1,61 @@
 # tigr-clipboard
 
-Clipboard text and RGBA image read/write for Tigr programs.
+Clipboard text and RGBA image read/write for Tigr. Uses user32.dll / kernel32.dll on Windows x64 and xclip / wl-clipboard on Linux x64. Native builds only (`daomai build`).
 
 ## Install
 
-```sh
+```
 daomai install tigr-clipboard
 ```
 
-## Import
+## Quick start
 
-Choose the import that matches your build target — both expose the same functions:
+```tigr
+import clipboard_win   # Windows — use clipboard_linux on Linux
 
-```python
-import clipboard_win    # Windows (daomai build)
-import clipboard_linux  # Linux   (daomai build --target linux-x64)
-```
+clipboard_win.clipboard_set_text("hello from Tigr")
+text: str = clipboard_win.clipboard_get_text()
+print(text)   # "hello from Tigr"
 
-Both re-export `ClipboardImage` from `tigr_clipboard`:
-
-```python
-from tigr_clipboard import ClipboardImage
-```
-
-## Usage
-
-```python
-import clipboard_win as cb   # or clipboard_linux
-
-# text
-cb.clipboard_set_text("hello from Tigr")
-print(cb.clipboard_get_text())   # "hello from Tigr"
-
-# check
-print(cb.clipboard_has_text())   # True
-
-# image (RGBA, 1x1 red pixel)
-px: list[u8] = [u8(255), u8(0), u8(0), u8(255)]
-cb.clipboard_set_image(i64(1), i64(1), px)
-
-img = cb.clipboard_get_image()
-print(str(int(img.width)) + "x" + str(int(img.height)))  # 1x1
-
-# clear
-cb.clipboard_clear()
-print(cb.clipboard_has_text())   # False
+if clipboard_win.clipboard_has_text():
+    clipboard_win.clipboard_clear()
 ```
 
 ## API
 
-| Function | Returns | Notes |
-|---|---|---|
-| `clipboard_get_text()` | `str` | `""` when empty or unavailable |
-| `clipboard_set_text(text: str)` | — | |
-| `clipboard_has_text()` | `bool` | |
-| `clipboard_get_image()` | `ClipboardImage` | `.empty()` when unavailable |
-| `clipboard_set_image(width: i64, height: i64, bytes: list[u8])` | — | RGBA input |
-| `clipboard_has_image()` | `bool` | |
-| `clipboard_clear()` | — | |
+Both `clipboard_win` (Windows x64) and `clipboard_linux` (Linux x64) expose the same functions.
 
-`ClipboardImage` fields: `width: i64`, `height: i64`, `bytes: list[u8]` (RGBA, row-major top-to-bottom).
+### `clipboard_get_text() -> str`
+Return the clipboard text, or `""` when the clipboard holds no text.
 
-## Platform notes
+### `clipboard_set_text(text: str)`
+Write a string to the clipboard.
 
-**Windows** (`clipboard_win`): uses `user32.dll` and `kernel32.dll` directly (CF_UNICODETEXT for text, CF_DIB for images). No external tools required.
+### `clipboard_has_text() -> bool`
+Return `True` when the clipboard contains text.
 
-**Linux** (`clipboard_linux`): spawns `xclip`, `wl-paste`/`wl-copy`, or `xsel` (tried in that order). Images are exchanged as PNG. Install one of these tools:
-- X11: `apt install xclip` or `apt install xsel`
-- Wayland: `apt install wl-clipboard`
+### `clipboard_get_image() -> ClipboardImage`
+Return the clipboard image as a `ClipboardImage`. Check `result.empty()` when no image is available.
 
-If no helper is installed, reads return `""` / empty image and writes are no-ops.
+### `clipboard_set_image(width: i64, height: i64, bytes: list[u8])`
+Write an RGBA image (row-major, 4 bytes per pixel) to the clipboard.
 
-## Origin
+### `clipboard_has_image() -> bool`
+Return `True` when the clipboard contains a bitmap image.
 
-Reimplementation of [arboard](https://github.com/1Password/arboard) (MIT/Apache-2.0) using the Win32 Clipboard API and spawned clipboard helpers. The upstream license is in `LICENSE-UPSTREAM`.
+### `clipboard_clear()`
+Empty the clipboard.
+
+### `ClipboardImage`
+Returned by `clipboard_get_image`. Fields: `width: i64`, `height: i64`, `bytes: list[u8]` (flat RGBA, row-major). Both `width` and `height` are 0 when no image is available. Use `empty() -> bool` to check.
+
+## Platform support
+
+| Platform | Status |
+|----------|--------|
+| Windows x64 | ✅ |
+| Linux x64 | ✅ |
+| Android ARM64 | ❌ |
+
+## License
+MIT or Apache-2.0 — see LICENSE files.
