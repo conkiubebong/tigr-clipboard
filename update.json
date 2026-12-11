@@ -11,6 +11,8 @@
     }
   },
   "imports": [
+    "clipboard_win",
+    "clipboard_linux",
     "tigr_clipboard"
   ],
   "verified_targets": [
