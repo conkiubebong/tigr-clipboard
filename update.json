@@ -1,12 +1,21 @@
 {
   "name": "tigr-clipboard",
   "description": "Clipboard text and image read/write for Tigr programs: get text, set text, get RGBA image, set RGBA image, check format, clear.",
-  "latest": "",
-  "versions": {},
+  "latest": "v0.1.0",
+  "versions": {
+    "v0.1.0": {
+      "url": "https://github.com/conkiubebong/tigr-clipboard/releases/download/v0.1.0/tigr-clipboard-v0.1.0.zip",
+      "sha256": "dde7c882c0960f08bb347acf1df3d1595de0c323e24b71c4962a7c84bf26dec9",
+      "date": "2026-12-12",
+      "dependencies": {}
+    }
+  },
   "imports": [
     "clipboard_win",
     "clipboard_linux",
     "tigr_clipboard"
   ],
-  "verified_targets": []
+  "verified_targets": [
+    "windows-x64"
+  ]
 }
