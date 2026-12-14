@@ -9,6 +9,7 @@ Distribution `tigr-clipboard` exposes:
 | `clipboard_win` | Windows x64 | Clipboard via user32.dll / kernel32.dll |
 | `clipboard_linux` | Linux x64 | Clipboard via spawned xclip / wl-paste / xsel |
 | `tigr_clipboard` | All | Shared `ClipboardImage` type |
+| `clipboard` | All | Re-exports `ClipboardImage`; added to `update.json` imports at the next release |
 
 ## Public API
 
@@ -31,3 +32,15 @@ Reimplementation of [arboard](https://github.com/1Password/arboard) (MIT/Apache-
 - `clipboard_win`: no module dependencies (kernel32.dll, user32.dll via @extern)
 - `clipboard_linux`: no module dependencies (libc.so.6 via @extern, spawns xclip/wl-paste)
 - `tigr_clipboard`: no imports
+- `clipboard`: imports `tigr_clipboard`
+
+## Files
+
+| Path | Contents |
+|---|---|
+| `clipboard_win.tg` | Windows backend |
+| `clipboard_linux.tg` | Linux backend |
+| `tigr_clipboard/__init__.tg` | `ClipboardImage` |
+| `clipboard/__init__.tg` | Re-export of `ClipboardImage` |
+| `clipboard/docs/` | User documentation |
+| `tests/` | Windows and Linux tests, run by `tests/run_tests.ps1` |

@@ -1,0 +1,12 @@
+"""tigr-clipboard: the portable part of the module.
+
+The clipboard functions live in one file per operating system; import the one that matches
+the build target:
+
+    import clipboard_win    # daomai build                     (Windows x64)
+    import clipboard_linux  # daomai build --target linux-x64
+
+This package re-exports only ClipboardImage, the image type both of them return.
+"""
+
+from tigr_clipboard import ClipboardImage
