@@ -2,7 +2,7 @@
 
 ## Capabilities
 
-Distribution `tigr-clipboard` exposes:
+Distribution `tigr_clipboard` exposes:
 
 | Import name | Platform | Description |
 |---|---|---|

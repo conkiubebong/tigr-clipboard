@@ -1,11 +1,11 @@
-# tigr-clipboard
+# tigr_clipboard
 
 Read and write clipboard text and RGBA images from Tigr programs on Windows and Linux.
 
 ## Install
 
 ```sh
-daomai install tigr-clipboard
+daomai install tigr_clipboard
 ```
 
 ## Example

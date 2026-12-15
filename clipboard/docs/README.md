@@ -1,4 +1,4 @@
-# tigr-clipboard documentation
+# tigr_clipboard documentation
 
 | Page | Read it to |
 |---|---|

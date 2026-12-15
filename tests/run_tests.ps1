@@ -1,4 +1,4 @@
-# tests/run_tests.ps1 - run the tigr-clipboard test suite.
+# tests/run_tests.ps1 - run the tigr_clipboard test suite.
 # From a clean checkout:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1 [-Daomai <daomai.exe>] [-NoLinux]
 #
