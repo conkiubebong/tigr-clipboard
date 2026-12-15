@@ -1,4 +1,4 @@
-"""Tests for tigr-clipboard Linux backend. Run through tests/run_tests.ps1 (cross-built, run in WSL).
+"""Tests for tigr_clipboard Linux backend. Run through tests/run_tests.ps1 (cross-built, run in WSL).
 
 Requires xclip, wl-paste/wl-copy, or xsel installed in the WSL distribution.
 When no clipboard tool is found the text tests are skipped (xclip checks return False).
@@ -31,9 +31,9 @@ def check_eq(got: str, want: str, what: str) -> None:
 
 def main() -> None:
     # --- text round-trip ---
-    clipboard_set_text("hello tigr-clipboard linux")
+    clipboard_set_text("hello tigr_clipboard linux")
     if clipboard_has_text():
-        check_eq(clipboard_get_text(), "hello tigr-clipboard linux", "get_text round-trip")
+        check_eq(clipboard_get_text(), "hello tigr_clipboard linux", "get_text round-trip")
 
         # UTF-8 round-trip
         clipboard_set_text("café")

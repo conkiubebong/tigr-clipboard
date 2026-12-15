@@ -1,4 +1,4 @@
-"""Tests for tigr-clipboard (Windows). Run through tests/run_tests.ps1.
+"""Tests for tigr_clipboard (Windows). Run through tests/run_tests.ps1.
 
 The tests interact with the real Windows clipboard, so they must run in a session
 that has a clipboard (interactive logon or a session with OpenClipboard access).
@@ -31,9 +31,9 @@ def check_eq(got: str, want: str, what: str) -> None:
 
 def main() -> None:
     # --- text round-trip ---
-    clipboard_set_text("hello tigr-clipboard")
+    clipboard_set_text("hello tigr_clipboard")
     check(clipboard_has_text(), "has_text after set")
-    check_eq(clipboard_get_text(), "hello tigr-clipboard", "get_text round-trip")
+    check_eq(clipboard_get_text(), "hello tigr_clipboard", "get_text round-trip")
 
     # UTF-8 / emoji round-trip
     clipboard_set_text("café \U0001f4cb")

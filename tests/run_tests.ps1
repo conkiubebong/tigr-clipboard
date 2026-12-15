@@ -5,7 +5,7 @@
 # Windows tests use daomai build (Win32 DLL calls require a native binary).
 # Linux tests cross-build with --target linux-x64 and run in WSL.
 param(
-    [string]$Daomai = 'e:\github\Tigr\work\release\v0.2.4\payload\daomai.exe',
+    [string]$Daomai = $(if ($env:DAOMAI) { $env:DAOMAI } else { 'daomai' }),
     [switch]$NoLinux,
     [string]$Distro = 'Debian'
 )

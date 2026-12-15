@@ -1,6 +1,10 @@
 {
   "name": "tigr_clipboard",
   "description": "Clipboard text and image read/write for Tigr programs: get text, set text, get RGBA image, set RGBA image, check format, clear.",
+  "summary": "Read and write clipboard text and RGBA images on Windows and Linux, with format check and clear.",
+  "domain": "system-os",
+  "use_when": "Copy or paste text or images through the system clipboard; import clipboard_win or clipboard_linux per platform.",
+  "keywords": ["clipboard", "copy", "paste", "text", "image", "rgba", "windows", "linux"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {

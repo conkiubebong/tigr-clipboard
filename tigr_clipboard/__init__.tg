@@ -1,4 +1,4 @@
-"""tigr-clipboard: shared types.
+"""tigr_clipboard: shared types.
 
 The operating-system-specific implementations are two files with the same functions;
 import the one that matches the build target:

@@ -1,4 +1,4 @@
-"""tigr-clipboard for Windows: clipboard text and RGBA image read/write.
+"""tigr_clipboard for Windows: clipboard text and RGBA image read/write.
 
 Import this file in a program built for Windows (import `clipboard_linux` for Linux;
 the two have the same functions). No extra modules required; uses user32.dll and kernel32.dll

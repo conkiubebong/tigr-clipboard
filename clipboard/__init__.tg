@@ -1,4 +1,4 @@
-"""tigr-clipboard: the portable part of the module.
+"""tigr_clipboard: the portable part of the module.
 
 The clipboard functions live in one file per operating system; import the one that matches
 the build target:

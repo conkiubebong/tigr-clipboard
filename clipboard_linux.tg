@@ -1,4 +1,4 @@
-"""tigr-clipboard for Linux: clipboard text and RGBA image read/write.
+"""tigr_clipboard for Linux: clipboard text and RGBA image read/write.
 
 Import this file in a program built with `daomai build --target linux-x64`
 (import `clipboard_win` for Windows; the two have the same functions). No extra
